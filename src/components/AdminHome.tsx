@@ -1,21 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { TrendingUp, Users as UsersIcon, DollarSign, PieChart, Bell, Key, Award, ArrowUpRight, Download } from 'lucide-react';
+import { TrendingUp, Users as UsersIcon, DollarSign, PieChart, Bell, Key, Award, ArrowUpRight } from 'lucide-react';
 import {
-  AreaChart,
-  Area,
   LineChart,
   Line,
-  PieChart as RechartsPieChart,
-  Pie,
-  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
-  ResponsiveContainer
+  ResponsiveContainer,
+  Area,
+  AreaChart
 } from 'recharts';
 import { toast } from 'sonner';
 
+// --- demo data ---
 const demoGroupSavingsHistory = [
   { month: 'Jan', amount: 8000 },
   { month: 'Feb', amount: 12000 },
@@ -29,12 +27,6 @@ const demoGroupSavingsHistory = [
   { month: 'Oct', amount: 43000 },
   { month: 'Nov', amount: 47000 },
   { month: 'Dec', amount: 51500 },
-];
-
-const activityData = [
-  { name: 'Deposits', value: 45, color: '#10b981' },
-  { name: 'Loans', value: 25, color: '#6366f1' },
-  { name: 'Investments', value: 30, color: '#fbbf24' },
 ];
 
 type AdminScreen = 'home' | 'savings' | 'loans' | 'investments' | 'members' | 'alerts';
@@ -51,6 +43,21 @@ export function AdminHome({ onNavigate }: AdminHomeProps) {
   const [groupCode, setGroupCode] = useState('IKIMINA-2025-A7B3');
   const [adminName, setAdminName] = useState('Admin');
   const [savingsHistory, setSavingsHistory] = useState<any[]>(demoGroupSavingsHistory);
+
+  // compute simple trend metrics
+  const { growthPercent, lastMonthAmount, peakMonth, dipMonth } = useMemo(() => {
+    if (!savingsHistory?.length) return { growthPercent: 0, lastMonthAmount: 0, peakMonth: null, dipMonth: null };
+    const first = savingsHistory[0].amount;
+    const last = savingsHistory[savingsHistory.length - 1].amount;
+    const growth = ((last - first) / Math.max(1, first)) * 100;
+    let peak = savingsHistory[0];
+    let dip = savingsHistory[0];
+    savingsHistory.forEach((m: any) => {
+      if (m.amount > peak.amount) peak = m;
+      if (m.amount < dip.amount) dip = m;
+    });
+    return { growthPercent: Math.round(growth), lastMonthAmount: last, peakMonth: peak, dipMonth: dip };
+  }, [savingsHistory]);
 
   useEffect(() => {
     try {
@@ -76,35 +83,25 @@ export function AdminHome({ onNavigate }: AdminHomeProps) {
       const storedUser = JSON.parse(localStorage.getItem('safe_save_current_user') || 'null');
       if (storedUser && storedUser.accountType === 'admin' && storedUser.fullName) setAdminName(storedUser.fullName);
 
-      // scale demo data to match real total savings
-      const approvedMembers = JSON.parse(localStorage.getItem('safe_save_approved_members') || '[]');
-      if (Array.isArray(approvedMembers) && approvedMembers.length) {
-        const groupTotal = approvedMembers.reduce((acc: number, m: any) => acc + (m.totalSavings || 0), 0);
-        const demoTotal = demoGroupSavingsHistory.reduce((s, m) => s + m.amount, 0);
-        const scale = demoTotal > 0 ? groupTotal / demoTotal : 1;
-        setSavingsHistory(demoGroupSavingsHistory.map(m => ({ month: m.month, amount: Math.max(0, Math.round(m.amount * scale)) })));
+      // (Optional) seed a more detailed savings history from members if available
+      const members = JSON.parse(localStorage.getItem('safe_save_approved_members') || '[]');
+      if (Array.isArray(members) && members.length) {
+        // create a synthetic monthly trend based on totalSavings distribution
+        const months = demoGroupSavingsHistory.map((m) => ({ ...m }));
+        const groupTotal = members.reduce((acc: number, m: any) => acc + (m.totalSavings || 0), 0);
+        // scale demo months to approximate current total
+        const scale = groupTotal / months.reduce((s, m) => s + m.amount, 0) || 1;
+        setSavingsHistory(months.map(m => ({ month: m.month, amount: Math.round(m.amount * scale) })));
       }
-    } catch {}
+    } catch (e) {
+      // ignore
+    }
   }, []);
-
-  const { growthPercent, lastAmount, peak, trough } = useMemo(() => {
-    if (!savingsHistory.length) return { growthPercent: 0, lastAmount: 0, peak: null, trough: null };
-    const first = savingsHistory[0].amount || 1;
-    const last = savingsHistory[savingsHistory.length - 1].amount || 0;
-    const growth = Math.round(((last - first) / Math.max(1, first)) * 100);
-    let peakMonth = savingsHistory[0];
-    let troughMonth = savingsHistory[0];
-    savingsHistory.forEach((m: any) => {
-      if (m.amount > peakMonth.amount) peakMonth = m;
-      if (m.amount < troughMonth.amount) troughMonth = m;
-    });
-    return { growthPercent: growth, lastAmount: last, peak: peakMonth, trough: troughMonth };
-  }, [savingsHistory]);
 
   const firstName = adminName.split(' ')[0];
   const totalNotifications = pendingApprovals + loanRequests;
 
-  const copyCode = async () => {
+  const handleCopyCode = async () => {
     try {
       await navigator.clipboard.writeText(groupCode);
       toast.success('Group code copied');
@@ -113,76 +110,75 @@ export function AdminHome({ onNavigate }: AdminHomeProps) {
     }
   };
 
-  const exportMembersCsv = () => {
-    try {
-      const membersData = JSON.parse(localStorage.getItem('safe_save_approved_members') || '[]');
-      if (!Array.isArray(membersData) || membersData.length === 0) return toast.error('No members to export');
-      const header = ['id','name','email','phone','joinDate','status','totalSavings','loans','rating'];
-      const rows = membersData.map((m:any) => header.map(h => JSON.stringify(m[h] ?? '')).join(','));
-      const csv = [header.join(','), ...rows].join('\n');
-      const blob = new Blob([csv], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `members_${new Date().toISOString().slice(0,10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast.success('Export started');
-    } catch {
-      toast.error('Export failed');
-    }
-  };
-
   return (
-    <div className="px-6 pb-12 bg-slate-50 min-h-screen">
-      {/* HERO */}
-      <div className="-mt-6 mb-6">
-        <div className="bg-gradient-to-br from-emerald-500 to-purple-600 rounded-2xl shadow-xl p-6 flex items-center justify-between gap-6">
+    <div className="px-6 pb-8">
+      {/* GREETING + HERO */}
+      <div className="-mt-4 mb-6">
+        <div className="bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-2xl shadow-lg p-5 flex items-center justify-between">
           <div>
-            <p className="text-white text-sm opacity-90">Good to see you, {firstName}</p>
-            <h1 className="text-2xl font-bold text-white">Admin Dashboard</h1>
-            <p className="text-white text-sm opacity-80 mt-1">Fast insights and actions for your group.</p>
+            <p className="text-sm opacity-90">Welcome back, {firstName} 👋</p>
+            <h2 className="text-2xl font-semibold">Group performance</h2>
+            <p className="text-sm opacity-80 mt-1">Overview of members, savings and recent activity.</p>
           </div>
-          <div className="w-14 h-14 bg-white/20 rounded-xl flex items-center justify-center">
-            <Award className="w-6 h-6 text-white" />
+          <div className="flex items-center gap-4">
+            <div className="text-right">
+              <p className="text-xs opacity-90">Total Savings</p>
+              <p className="text-lg font-semibold">₳{(totalSavings || lastMonthAmount).toLocaleString()}</p>
+              <div className={`inline-flex items-center gap-2 text-sm mt-1 ${growthPercent >= 0 ? 'text-emerald-100' : 'text-rose-100'}`}>
+                <ArrowUpRight className="w-4 h-4" />
+                <span>{growthPercent}% this period</span>
+              </div>
+            </div>
+            <div className="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center">
+              <Award className="w-6 h-6 text-white" />
+            </div>
           </div>
         </div>
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-12 gap-4 mb-6">
-        <div className="col-span-3 bg-white rounded-2xl p-4 shadow">
+      {/* KPI CARDS */}
+      <div className="grid grid-cols-4 gap-4 mb-6">
+        <div className="bg-white rounded-2xl shadow p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-xs text-slate-500">Members</div>
+            <div className="text-xs text-slate-400">Active</div>
+          </div>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs text-slate-500">Members</p>
-              <h3 className="text-xl font-semibold">{totalMembers}</h3>
-              <p className="text-xs text-slate-400">Approved</p>
+              <h3 className="text-lg font-semibold">{totalMembers}</h3>
+              <p className="text-xs text-slate-500">All approved</p>
             </div>
-            <div className="bg-emerald-50 p-2 rounded-lg">
-              <UsersIcon className="w-5 h-5 text-emerald-600" />
+            <div className="bg-slate-50 p-2 rounded-lg">
+              <UsersIcon className="w-5 h-5 text-slate-700" />
             </div>
           </div>
         </div>
 
-        <div className="col-span-3 bg-white rounded-2xl p-4 shadow">
+        <div className="bg-white rounded-2xl shadow p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-xs text-slate-500">Pending</div>
+            <div className="text-xs text-slate-400">Approvals</div>
+          </div>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs text-slate-500">Pending</p>
-              <h3 className="text-xl font-semibold">{pendingApprovals}</h3>
-              <p className="text-xs text-slate-400">Join requests</p>
+              <h3 className="text-lg font-semibold">{pendingApprovals}</h3>
+              <p className="text-xs text-slate-500">New members</p>
             </div>
             <div className="bg-amber-50 p-2 rounded-lg">
-              <Bell className="w-5 h-5 text-amber-600" />
+              <Bell className="w-5 h-5 text-amber-700" />
             </div>
           </div>
         </div>
 
-        <div className="col-span-3 bg-white rounded-2xl p-4 shadow">
+        <div className="bg-white rounded-2xl shadow p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-xs text-slate-500">Loans</div>
+            <div className="text-xs text-slate-400">Requests</div>
+          </div>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs text-slate-500">Loan requests</p>
-              <h3 className="text-xl font-semibold">{loanRequests}</h3>
-              <p className="text-xs text-slate-400">Awaiting action</p>
+              <h3 className="text-lg font-semibold">{loanRequests}</h3>
+              <p className="text-xs text-slate-500">Awaiting action</p>
             </div>
             <div className="bg-indigo-50 p-2 rounded-lg">
               <DollarSign className="w-5 h-5 text-indigo-600" />
@@ -190,125 +186,168 @@ export function AdminHome({ onNavigate }: AdminHomeProps) {
           </div>
         </div>
 
-        <div className="col-span-3 bg-white rounded-2xl p-4 shadow flex flex-col justify-between">
-          <div>
-            <p className="text-xs text-slate-500">Group code</p>
-            <h3 className="text-sm font-mono break-all">{groupCode}</h3>
+        <div className="bg-white rounded-2xl shadow p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-xs text-slate-500">Group Code</div>
+            <div className="text-xs text-slate-400">Share</div>
           </div>
-          <div className="flex flex-col gap-2 mt-2">
-            <button onClick={copyCode} className="text-xs bg-indigo-600 text-white px-3 py-1 rounded-lg">Copy</button>
-            <button onClick={exportMembersCsv} className="text-xs bg-slate-50 px-3 py-1 rounded-lg">Export <Download className="w-4 h-4 inline-block ml-2"/></button>
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-lg font-mono font-semibold break-all">{groupCode}</h3>
+              <p className="text-xs text-slate-500">Invite members</p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button onClick={handleCopyCode} className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs">Copy</button>
+              <button onClick={() => { navigator.clipboard.writeText(groupCode); toast.success('Copied'); }} className="px-3 py-1 rounded-lg bg-slate-50 text-slate-700 text-xs">New</button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Main trend */}
-      <div className="grid grid-cols-12 gap-4 mb-6">
-        <div className="col-span-8 bg-white rounded-2xl p-4 shadow">
-          <h4 className="text-lg font-semibold mb-3">Savings — 12 month trend</h4>
-          <div className="h-64">
+      {/* Trends & chart */}
+      <div className="grid grid-cols-3 gap-4 mb-6">
+        <div className="col-span-2 bg-white rounded-2xl shadow p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h4 className="text-lg font-semibold">Group savings trend</h4>
+            <div className="text-sm text-slate-500">Monthly</div>
+          </div>
+
+          <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={savingsHistory}>
+              <AreaChart data={savingsHistory} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
                 <defs>
-                  <linearGradient id="gradAmt" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#6366f1" stopOpacity={0.28}/>
-                    <stop offset="100%" stopColor="#6366f1" stopOpacity={0.05}/>
+                  <linearGradient id="colorAmt" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#6366f1" stopOpacity={0.28} />
+                    <stop offset="100%" stopColor="#6366f1" stopOpacity={0.06} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                 <XAxis dataKey="month" stroke="#94a3b8" />
-                <YAxis stroke="#94a3b8" tickFormatter={(v)=>`₳${(v/1000).toFixed(0)}k`} />
-                <Tooltip formatter={(v:any)=>`₳${Number(v).toLocaleString()}`} />
-                <Area type="monotone" dataKey="amount" stroke="#6366f1" fill="url(#gradAmt)" strokeWidth={3} />
+                <YAxis stroke="#94a3b8" tickFormatter={(v) => `₳${(v/1000).toFixed(0)}k`} />
+                <Tooltip formatter={(value:any) => `₳${Number(value).toLocaleString()}`} />
+                <Area type="monotone" dataKey="amount" stroke="#6366f1" fillOpacity={1} fill="url(#colorAmt)" strokeWidth={3} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
 
-          <div className="mt-4 flex items-center gap-6 text-sm text-slate-600">
-            <div>
-              <div className="text-xs text-slate-500">Growth vs start</div>
-              <div className="font-semibold">{growthPercent}%</div>
+          <div className="mt-3 flex items-center gap-4 text-sm text-slate-600">
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-emerald-500" />
+              <div>
+                <div className="text-xs">Growth</div>
+                <div className="font-semibold">{growthPercent}%</div>
+              </div>
             </div>
 
-            <div>
-              <div className="text-xs text-slate-500">Peak month</div>
-              <div className="font-semibold">{peak?.month} — ₳{peak?.amount?.toLocaleString()}</div>
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-indigo-500" />
+              <div>
+                <div className="text-xs">Peak month</div>
+                <div className="font-semibold">{peakMonth?.month} — ₳{peakMonth?.amount?.toLocaleString()}</div>
+              </div>
             </div>
 
-            <div>
-              <div className="text-xs text-slate-500">Lowest</div>
-              <div className="font-semibold">{trough?.month} — ₳{trough?.amount?.toLocaleString()}</div>
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-rose-400" />
+              <div>
+                <div className="text-xs">Lowest</div>
+                <div className="font-semibold">{dipMonth?.month} — ₳{dipMonth?.amount?.toLocaleString()}</div>
+              </div>
             </div>
           </div>
         </div>
 
-        <div className="col-span-4 bg-white rounded-2xl p-4 shadow space-y-4">
-          {/* Pie chart — group activity */}
+        {/* Small trends and sparklines */}
+        <div className="bg-white rounded-2xl shadow p-4 space-y-4">
           <div>
-            <p className="text-xs text-slate-500 mb-2">Group Activity</p>
-            <div className="h-36">
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <p className="text-xs text-slate-500">This month</p>
+                <h4 className="text-lg font-semibold">₳{lastMonthAmount.toLocaleString()}</h4>
+              </div>
+              <div className="text-xs text-emerald-600">{growthPercent}%</div>
+            </div>
+            <div className="h-12">
               <ResponsiveContainer width="100%" height="100%">
-                <RechartsPieChart>
-                  <Pie
-                    data={activityData}
-                    dataKey="value"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={40}
-                    outerRadius={60}
-                    paddingAngle={5}
-                  >
-                    {activityData.map((entry, index) => (
-                      <Cell key={index} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                </RechartsPieChart>
+                <LineChart data={savingsHistory.slice(-6)}>
+                  <Line type="monotone" dataKey="amount" stroke="#10b981" strokeWidth={2} dot={false} />
+                </LineChart>
               </ResponsiveContainer>
             </div>
-            <div className="grid grid-cols-3 gap-2 mt-2">
-              {activityData.map(a => (
-                <div key={a.name} className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: a.color }} />
-                  <span className="text-slate-600 text-xs">{a.name}</span>
-                </div>
-              ))}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <p className="text-xs text-slate-500">Loans this period</p>
+                <h4 className="text-lg font-semibold">{loanRequests}</h4>
+              </div>
+              <div className="text-xs text-indigo-600">Review</div>
+            </div>
+            <div className="h-12">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={savingsHistory.slice(-6).map((d,i)=>({ month: d.month, amount: Math.max(0, Math.round(Math.sin(i+1)*1000 + 2000))}))}>
+                  <Line type="monotone" dataKey="amount" stroke="#6366f1" strokeWidth={2} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
             </div>
           </div>
 
-          {/* Quick actions */}
           <div>
-            <p className="text-xs text-slate-500">Quick actions</p>
-            <div className="mt-2 grid grid-cols-1 gap-2">
-              <button onClick={() => onNavigate && onNavigate('members')} className="w-full rounded-lg py-2 bg-emerald-50 hover:bg-emerald-100">Review members</button>
-              <button onClick={() => onNavigate && onNavigate('loans')} className="w-full rounded-lg py-2 bg-indigo-50 hover:bg-indigo-100">Review loans</button>
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <p className="text-xs text-slate-500">Pending approvals</p>
+                <h4 className="text-lg font-semibold">{pendingApprovals}</h4>
+              </div>
+              <div className="text-xs text-amber-600">Action</div>
             </div>
-          </div>
-
-          {/* Notifications */}
-          <div>
-            <p className="text-xs text-slate-500">Notifications</p>
-            <div className="mt-2 space-y-2">
-              <div className="flex items-center justify-between bg-slate-50 p-3 rounded-lg">
-                <div>
-                  <div className="text-sm font-medium">Pending approvals</div>
-                  <div className="text-xs text-slate-500">{pendingApprovals} waiting</div>
-                </div>
-                <div className="text-indigo-600 font-semibold">View</div>
-              </div>
-              <div className="flex items-center justify-between bg-slate-50 p-3 rounded-lg">
-                <div>
-                  <div className="text-sm font-medium">Loan requests</div>
-                  <div className="text-xs text-slate-500">{loanRequests} pending</div>
-                </div>
-                <div className="text-indigo-600 font-semibold">View</div>
-              </div>
+            <div className="h-12">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={savingsHistory.slice(-6).map((d,i)=>({ month: d.month, amount: Math.max(0, Math.round(Math.cos(i+1)*100 + 30))}))}>
+                  <Line type="monotone" dataKey="amount" stroke="#f59e0b" strokeWidth={2} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="text-xs text-slate-500">Tip: Use the members page to approve new join requests quickly — it keeps growth steady.</div>
+      {/* QUICK ACTIONS */}
+      <div className="bg-white rounded-2xl shadow p-4 mb-6">
+        <h4 className="text-lg font-semibold mb-3">Quick actions</h4>
+        <div className="grid grid-cols-4 gap-3">
+          <button onClick={() => onNavigate && onNavigate('members')} className="rounded-xl p-3 bg-emerald-50 hover:bg-emerald-100 transition"> 
+            <div className="flex items-center gap-2">
+              <UsersIcon className="w-5 h-5 text-emerald-600" />
+              <div className="text-sm text-slate-700">Members</div>
+            </div>
+          </button>
+
+          <button onClick={() => onNavigate && onNavigate('loans')} className="rounded-xl p-3 bg-indigo-50 hover:bg-indigo-100 transition"> 
+            <div className="flex items-center gap-2">
+              <DollarSign className="w-5 h-5 text-indigo-600" />
+              <div className="text-sm text-slate-700">Loans</div>
+            </div>
+          </button>
+
+          <button onClick={() => onNavigate && onNavigate('investments')} className="rounded-xl p-3 bg-amber-50 hover:bg-amber-100 transition"> 
+            <div className="flex items-center gap-2">
+              <PieChart className="w-5 h-5 text-amber-600" />
+              <div className="text-sm text-slate-700">Invest</div>
+            </div>
+          </button>
+
+          <button onClick={() => onNavigate && onNavigate('alerts')} className="rounded-xl p-3 bg-slate-50 hover:bg-slate-100 transition"> 
+            <div className="flex items-center gap-2">
+              <Bell className="w-5 h-5 text-slate-700" />
+              <div className="text-sm text-slate-700">Alerts <span className="ml-2 text-xs text-slate-500">{totalNotifications}</span></div>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      {/* FOOTER NOTE */}
+      <div className="text-xs text-slate-500">Tip: Use the members screen to review join requests and clear pending approvals quickly.</div>
     </div>
   );
 }
